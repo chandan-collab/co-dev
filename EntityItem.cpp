@@ -97,6 +97,8 @@ void EntityItem::init()
 {
 	contextMenu = NULL;
 	isChangingNamePos = false;
+    isEntityEdgeSplitDragActiveValue = false;
+    draggedEntityPolygonPointIndexValue = -1;
 	gridCells = new QVector<QPolygonF>(81);
 
 	//setZValue(1000);
@@ -263,6 +265,197 @@ QPointF EntityItem::getEntityNamePos() const
 	return entityNamePos;
 }
 
+int EntityItem::getEntityPolygonVertexIndexAtLocalPos(const QPointF &localMousePosValue, const double &hitRadiusValue) const
+{
+    if (!hasEntityPolygonPointsLocal() || entityPolygonPointsLocalValue.size() < 3)
+        return -1;
+
+    const double hitRadiusSquaredValue = hitRadiusValue * hitRadiusValue;
+
+    for (int polygonPointIndexValue = 0; polygonPointIndexValue < entityPolygonPointsLocalValue.size(); ++polygonPointIndexValue)
+    {
+        const QPointF polygonPointLocalValue = entityPolygonPointsLocalValue.at(polygonPointIndexValue);
+        const QPointF deltaValue = polygonPointLocalValue - localMousePosValue;
+        const double distanceSquaredValue = (deltaValue.x() * deltaValue.x()) + (deltaValue.y() * deltaValue.y());
+
+        if (distanceSquaredValue <= hitRadiusSquaredValue)
+            return polygonPointIndexValue;
+    }
+
+    return -1;
+}
+
+static QVector<QPointF> buildRectanglePolygonPointsLocalValue(const QSizeF &rectSizeValue)
+{
+    QVector<QPointF> rectanglePolygonPointsLocalValue;
+    rectanglePolygonPointsLocalValue.reserve(4);
+    rectanglePolygonPointsLocalValue.append(QPointF(0.0, 0.0));
+    rectanglePolygonPointsLocalValue.append(QPointF(rectSizeValue.width(), 0.0));
+    rectanglePolygonPointsLocalValue.append(QPointF(rectSizeValue.width(), rectSizeValue.height()));
+    rectanglePolygonPointsLocalValue.append(QPointF(0.0, rectSizeValue.height()));
+    return rectanglePolygonPointsLocalValue;
+}
+
+bool EntityItem::isEntityEdgeSplitDragActive() const
+{
+    return isEntityEdgeSplitDragActiveValue;
+}
+
+bool EntityItem::beginEntityEdgeSplitDrag(const int &selectedPlaceHolderDirectionValue, const QPointF &sceneMousePosValue)
+{
+    if (itemType == MiscItem_Circle)
+        return false;
+
+    // Ensure polygon exists: rectangle default.
+    if (!hasEntityPolygonPointsLocal() || entityPolygonPointsLocalValue.size() < 3)
+        entityPolygonPointsLocalValue = buildRectanglePolygonPointsLocalValue(rect().size());
+
+    const int polygonPointCountValue = entityPolygonPointsLocalValue.size();
+    if (polygonPointCountValue < 3)
+        return false;
+
+    int startIndexValue = -1;
+    // int endIndexValue = -1;
+
+    if (!(selectedPlaceHolderDirectionValue == Dir_North ||
+          selectedPlaceHolderDirectionValue == Dir_East  ||
+          selectedPlaceHolderDirectionValue == Dir_South ||
+          selectedPlaceHolderDirectionValue == Dir_West))
+    {
+        return false;
+    }
+
+    // Choose the polygon edge to split dynamically (works after multiple splits).
+    double bestScoreValue = 0.0;
+    bool hasBestScoreValue = false;
+
+    for (int edgeStartIndexValue = 0; edgeStartIndexValue < polygonPointCountValue; ++edgeStartIndexValue)
+    {
+        const int edgeEndIndexValue = (edgeStartIndexValue + 1) % polygonPointCountValue;
+
+        const QPointF edgeStartPointValue = entityPolygonPointsLocalValue.at(edgeStartIndexValue);
+        const QPointF edgeEndPointValue = entityPolygonPointsLocalValue.at(edgeEndIndexValue);
+
+        const QPointF edgeMidPointValue((edgeStartPointValue.x() + edgeEndPointValue.x()) * 0.5,
+                                        (edgeStartPointValue.y() + edgeEndPointValue.y()) * 0.5);
+
+        double edgeScoreValue = 0.0;
+        if (selectedPlaceHolderDirectionValue == Dir_North)
+            edgeScoreValue = -edgeMidPointValue.y(); // smaller y => better (more north)
+        else if (selectedPlaceHolderDirectionValue == Dir_South)
+            edgeScoreValue = edgeMidPointValue.y();  // larger y => better (more south)
+        else if (selectedPlaceHolderDirectionValue == Dir_East)
+            edgeScoreValue = edgeMidPointValue.x();  // larger x => better (more east)
+        else // Dir_West
+            edgeScoreValue = -edgeMidPointValue.x(); // smaller x => better (more west)
+
+        if (!hasBestScoreValue || edgeScoreValue > bestScoreValue)
+        {
+            hasBestScoreValue = true;
+            bestScoreValue = edgeScoreValue;
+            startIndexValue = edgeStartIndexValue;
+        }
+    }
+
+    if (startIndexValue < 0)
+        return false;
+
+    const int endIndexValue = (startIndexValue + 1) % polygonPointCountValue;
+
+    const QPointF startPointValue = entityPolygonPointsLocalValue.at(startIndexValue);
+    const QPointF endPointValue = entityPolygonPointsLocalValue.at(endIndexValue);
+
+    const QPointF midPointValue((startPointValue.x() + endPointValue.x()) * 0.5,
+                                (startPointValue.y() + endPointValue.y()) * 0.5);
+
+    const int insertIndexValue = startIndexValue + 1;
+    entityPolygonPointsLocalValue.insert(insertIndexValue, midPointValue);
+
+    draggedEntityPolygonPointIndexValue = insertIndexValue;
+    isEntityEdgeSplitDragActiveValue = true;
+
+    updateEntityEdgeSplitDrag(sceneMousePosValue);
+    return true;
+}
+
+void EntityItem::updateEntityEdgeSplitDrag(const QPointF &sceneMousePosValue)
+{
+    if (!isEntityEdgeSplitDragActiveValue)
+        return;
+
+    if (draggedEntityPolygonPointIndexValue < 0 || draggedEntityPolygonPointIndexValue >= entityPolygonPointsLocalValue.size())
+        return;
+
+    const QPointF localMousePosValue = mapFromScene(sceneMousePosValue);
+
+    // Clamp inside rect (Step-3 minimal; avoids boundingRect changes).
+    // Allow dragging outside; auto-expand rect container to contain polygon (Option A).
+    entityPolygonPointsLocalValue[draggedEntityPolygonPointIndexValue] = localMousePosValue;
+
+    // Expand rect and normalize polygon points so local coordinates remain stable (top-left at 0,0).
+    QPolygonF entityPolygonLocalValue;
+    entityPolygonLocalValue.reserve(entityPolygonPointsLocalValue.size());
+    for (int polygonPointIndexValue = 0; polygonPointIndexValue < entityPolygonPointsLocalValue.size(); ++polygonPointIndexValue)
+        entityPolygonLocalValue.append(entityPolygonPointsLocalValue.at(polygonPointIndexValue));
+
+    const QRectF entityPolygonBoundsLocalValue = entityPolygonLocalValue.boundingRect();
+    const QRectF currentRectLocalValue = rect();
+
+    // If polygon exceeds rect, grow rect and shift points so minimum x/y become 0.
+    if (!currentRectLocalValue.contains(entityPolygonBoundsLocalValue))
+    {
+        // This is the offset we will remove from polygon points.
+        const QPointF polygonTopLeftLocalOffsetValue = entityPolygonBoundsLocalValue.topLeft();
+
+        // Move item position in scene so the polygon does not visually jump.
+        const QPointF scenePosBeforeValue = mapToScene(QPointF(0.0, 0.0));
+        const QPointF scenePosAfterValue = mapToScene(polygonTopLeftLocalOffsetValue);
+        const QPointF sceneDeltaValue = scenePosAfterValue - scenePosBeforeValue;
+        setPos(pos() + sceneDeltaValue);
+
+        // Shift polygon points into new local coordinate system.
+        for (int polygonPointIndexValue = 0; polygonPointIndexValue < entityPolygonPointsLocalValue.size(); ++polygonPointIndexValue)
+            entityPolygonPointsLocalValue[polygonPointIndexValue] = entityPolygonPointsLocalValue.at(polygonPointIndexValue) - polygonTopLeftLocalOffsetValue;
+
+        // Grow rect so it fully contains the shifted polygon.
+        const QRectF shiftedPolygonBoundsLocalValue = QRectF(QPointF(0.0, 0.0), entityPolygonBoundsLocalValue.size());
+        const double newRectWidthValue = qMax(currentRectLocalValue.width(), shiftedPolygonBoundsLocalValue.right());
+        const double newRectHeightValue = qMax(currentRectLocalValue.height(), shiftedPolygonBoundsLocalValue.bottom());
+
+        prepareGeometryChange();
+        setRect(QRectF(0.0, 0.0, newRectWidthValue, newRectHeightValue));
+    }
+
+    emit itemGeometryChanged(); //whenever polygon is updated. That will ensure WorksheetScene::itemChanged() runs and stores polygon into layoutData->floors.
+    update();
+}
+
+void EntityItem::endEntityEdgeSplitDrag()
+{
+    isEntityEdgeSplitDragActiveValue = false;
+    draggedEntityPolygonPointIndexValue = -1;
+}
+
+void EntityItem::setEntityPolygonPointsLocal(const QVector<QPointF> &entityPolygonPointsLocalValue)
+{
+    this->entityPolygonPointsLocalValue = entityPolygonPointsLocalValue;
+}
+
+QVector<QPointF> EntityItem::getEntityPolygonPointsLocal() const
+{
+    return entityPolygonPointsLocalValue;
+}
+
+bool EntityItem::hasEntityPolygonPointsLocal() const
+{
+    return !entityPolygonPointsLocalValue.isEmpty();
+}
+
+void EntityItem::clearEntityPolygonPointsLocal()
+{
+    entityPolygonPointsLocalValue.clear();
+}
+
 void EntityItem::setIsPrinting(const bool &printing)
 {
 	isPrinting = printing;
@@ -310,7 +503,7 @@ painter->restore();
 	painter->setPen(borderPen);
 	
 
-	if(isAllowEntityMode == true)	//If entity mode is allowed
+    /*if(isAllowEntityMode == true)	//If entity mode is allowed
 	{
 		if(itemType != MiscItem_Circle)
 			painter->drawRect(itemRect.adjusted(.5,.5,-0.5,-0.5));
@@ -318,7 +511,31 @@ painter->restore();
 		{
 			painter->drawEllipse(QPointF((itemRect.width()/2) - 0.5, (itemRect.height()/2) -0.5), (itemRect.width()/2) - 1, (itemRect.height()/2) - 1);
 		}
-	}
+    }*/
+    if(isAllowEntityMode == true)	//If entity mode is allowed
+    {
+        if(itemType != MiscItem_Circle)
+        {
+            // Draw multi-corner polygon if present, otherwise draw rectangle (backward compatible).
+            if(hasEntityPolygonPointsLocal() && entityPolygonPointsLocalValue.size() >= 3)
+            {
+                QPolygonF entityPolygonLocalValue;
+                entityPolygonLocalValue.reserve(entityPolygonPointsLocalValue.size());
+                for (int polygonPointIndexValue = 0; polygonPointIndexValue < entityPolygonPointsLocalValue.size(); ++polygonPointIndexValue)
+                    entityPolygonLocalValue.append(entityPolygonPointsLocalValue.at(polygonPointIndexValue));
+
+                painter->drawPolygon(entityPolygonLocalValue);
+            }
+            else
+            {
+                painter->drawRect(itemRect.adjusted(.5,.5,-0.5,-0.5));
+            }
+        }
+        else
+        {
+            painter->drawEllipse(QPointF((itemRect.width()/2) - 0.5, (itemRect.height()/2) -0.5), (itemRect.width()/2) - 1, (itemRect.height()/2) - 1);
+        }
+    }
 	else
 	{
 // 		QSvgRenderer svgRenderer;
@@ -334,6 +551,46 @@ painter->restore();
 		cursorPoint.setX(0);
 		cursorPoint.setY(0);
 		highlightSelected(this, painter, option);
+
+        // Draw polygon vertex handles in entity auspiciousness color style (for every corner).
+        if (hasEntityPolygonPointsLocal() && entityPolygonPointsLocalValue.size() >= 3)
+        {
+            painter->save();
+
+            QColor entityPolygonVertexHandleFillColorValue = appData->options().displayOptions.borderColor;
+            if (entityAuspiciousness >= 0)
+            {
+                if (entityAuspiciousness == Strength_Unfavorable)
+                    entityPolygonVertexHandleFillColorValue = appData->options().colorOptions.avoidableColor;
+                else if (entityAuspiciousness == Strength_Neutral)
+                    entityPolygonVertexHandleFillColorValue = appData->options().colorOptions.neutralColor;
+                else if (entityAuspiciousness == Strength_Alternative)
+                    entityPolygonVertexHandleFillColorValue = appData->options().colorOptions.moderateColor;
+                else if (entityAuspiciousness == Strength_Favorable)
+                    entityPolygonVertexHandleFillColorValue = appData->options().colorOptions.favorableColor;
+            }
+
+            QPen entityPolygonVertexHandlePenValue(entityPolygonVertexHandleFillColorValue);
+            entityPolygonVertexHandlePenValue.setCosmetic(true);
+            painter->setPen(entityPolygonVertexHandlePenValue);
+            painter->setBrush(QBrush(entityPolygonVertexHandleFillColorValue, Qt::SolidPattern));
+
+            // Handle size should stay visually constant regardless of zoom.
+            const double entityPolygonVertexHandleRadiusValue = qMax(2.0, 3.5 / scaleValue);
+
+            for (int polygonPointIndexValue = 0;
+                 polygonPointIndexValue < entityPolygonPointsLocalValue.size();
+                 ++polygonPointIndexValue)
+            {
+                const QPointF polygonPointLocalValue = entityPolygonPointsLocalValue.at(polygonPointIndexValue);
+                painter->drawEllipse(polygonPointLocalValue,
+                                     entityPolygonVertexHandleRadiusValue,
+                                     entityPolygonVertexHandleRadiusValue);
+            }
+
+            painter->restore();
+        }
+
 		drawResizeAreas(painter);
 	}
 	else
@@ -721,6 +978,38 @@ void EntityItem::mousePressEvent(QGraphicsSceneMouseEvent * event)
 {
 	if(isChangingNamePos == false)
 	{
+        // If polygon exists, allow dragging any existing vertex (adjust after split).
+        if ((event->button() == Qt::LeftButton) &&
+            (flags() & QGraphicsItem::ItemIsSelectable) && isSelected() &&
+            hasEntityPolygonPointsLocal() && entityPolygonPointsLocalValue.size() >= 3)
+        {
+            // Use same visual radius logic as paint() (keeps hit-test stable under zoom).
+            double scaleValue = 1.0;
+            if (scene() && scene()->views().count() > 0)
+                scaleValue = appData->mainWindow->getScaleValue();
+            else
+                scaleValue = transform().m11();
+
+            if (scaleValue <= 1.0)
+                scaleValue = 1.0;
+
+            const double entityPolygonVertexHandleRadiusValue = qMax(2.0, 3.5 / scaleValue);
+            const int polygonVertexIndexValue =
+                getEntityPolygonVertexIndexAtLocalPos(event->pos(), entityPolygonVertexHandleRadiusValue * 1.5);
+
+            if (polygonVertexIndexValue >= 0)
+            {
+                draggedEntityPolygonPointIndexValue = polygonVertexIndexValue;
+                isEntityEdgeSplitDragActiveValue = true;
+                isResizing = true;                 // reuse ItemBase drag flow state
+                itemCurrentState = State_Resizing; // keep behavior consistent
+
+                updateEntityEdgeSplitDrag(event->scenePos());
+                event->accept();
+                QGraphicsItem::mousePressEvent(event);
+                return;
+            }
+        }
 		ItemBase::mousePressEvent(event);
 	}
 	else	//If name position is changing
@@ -740,6 +1029,12 @@ void EntityItem::mouseReleaseEvent(QGraphicsSceneMouseEvent * event)
 	isResizing = false;
 	isRotating = false;
 	resizeDirection = 0;
+
+    // Finish polygon vertex drag (adjust after split).
+    if (isEntityEdgeSplitDragActiveValue){
+        endEntityEdgeSplitDrag();
+    }
+    emit itemGeometryChanged(); //whenever polygon is updated. That will ensure WorksheetScene::itemChanged() runs and stores polygon into layoutData->floors
 
 	if(isChangingNamePos == true)
 	{
@@ -851,10 +1146,50 @@ void EntityItem::setEntityAuspiciousness(const byte &_entityAuspiciousness)
 
 void EntityItem::resize(const QSizeF &newSize)
 {
+    const QSizeF oldSizeValue = rect().size();
+
+    // Let ItemBase handle the actual rect resize logic.
+    ItemBase::resize(newSize);
+
+    // Scale polygon points (local coords) with the rectangle.
+    if (hasEntityPolygonPointsLocal() && entityPolygonPointsLocalValue.size() >= 3)
+    {
+        const double oldWidthValue = oldSizeValue.width();
+        const double oldHeightValue = oldSizeValue.height();
+
+        const double newWidthValue = newSize.width();
+        const double newHeightValue = newSize.height();
+
+        // Avoid divide-by-zero; if old size invalid then drop polygon and fall back to rectangle.
+        if (oldWidthValue <= 0.0 || oldHeightValue <= 0.0)
+        {
+            clearEntityPolygonPointsLocal();
+            return;
+        }
+
+        const double scaleXValue = (newWidthValue / oldWidthValue);
+        const double scaleYValue = (newHeightValue / oldHeightValue);
+
+        QVector<QPointF> scaledEntityPolygonPointsLocalValue;
+        scaledEntityPolygonPointsLocalValue.reserve(entityPolygonPointsLocalValue.size());
+
+        for (int polygonPointIndexValue = 0; polygonPointIndexValue < entityPolygonPointsLocalValue.size(); ++polygonPointIndexValue)
+        {
+            const QPointF polygonPointValue = entityPolygonPointsLocalValue.at(polygonPointIndexValue);
+            const QPointF scaledPolygonPointValue(polygonPointValue.x() * scaleXValue,
+                                                  polygonPointValue.y() * scaleYValue);
+            scaledEntityPolygonPointsLocalValue.append(scaledPolygonPointValue);
+        }
+
+        entityPolygonPointsLocalValue = scaledEntityPolygonPointsLocalValue;
+    }
+}
+/*void EntityItem::resize(const QSizeF &newSize)
+{
 	ItemBase::resize(newSize);
 	//The following line should be commented
 	//((WorksheetScene *)scene())->setEntityItemGeometry(getItemSeqNo(), pos(), newSize, zValue(), getRotationAngle(), getEntityNamePos());
-}
+}*/
 
 /*
 void EntityItem::flipHorizontal()

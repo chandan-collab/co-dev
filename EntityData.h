@@ -6,6 +6,7 @@
 #include "TextData.h"
 #include "LineData.h"
 #include "ItemDataList.h"
+#include <QVector>
 
 class EntityData
 {
@@ -33,6 +34,12 @@ public:
 	void setEntityNamePos(const QPointF &_pos);
 	void setZValue(const double &_zValue);
 	void setAngle(const double &_angle);
+
+    // Multi-corner entity polygon (local coordinates inside entity rect). Empty => rectangle (backward compatible).
+    void setEntityPolygonPointsLocal(const QVector<QPointF> &entityPolygonPointsLocalValue);
+    QVector<QPointF> getEntityPolygonPointsLocal() const;
+    bool hasEntityPolygonPointsLocal() const;
+    void clearEntityPolygonPointsLocal();
 
 	unsigned short int getSequenceNo() const;
 	unsigned short int getEntityType() const;
@@ -67,6 +74,8 @@ private:
 
 	bool horizontalFlip;
 	bool verticalFlip;
+
+    QVector<QPointF> entityPolygonPointsLocalValue;
 };
 
 #endif

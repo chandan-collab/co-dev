@@ -8,6 +8,7 @@
 
 #include "Global.h"
 #include "ItemBase.h"
+#include <QVector>
 
 class EntityItem:
 	public ItemBase
@@ -41,6 +42,21 @@ public:
 	void setIsPrinting(const bool &printing);
 	void setEntityNamePos(const QPointF &_pos);
 	QPointF getEntityNamePos() const;
+
+    // Drag existing polygon vertex (after split) for adjustment.
+    int getEntityPolygonVertexIndexAtLocalPos(const QPointF &localMousePosValue, const double &hitRadiusValue) const;
+
+    // Edge split drag using mid-edge handle (virtual break point).
+    bool beginEntityEdgeSplitDrag(const int &selectedPlaceHolderDirectionValue, const QPointF &sceneMousePosValue);
+    void updateEntityEdgeSplitDrag(const QPointF &sceneMousePosValue);
+    void endEntityEdgeSplitDrag();
+    bool isEntityEdgeSplitDragActive() const;
+
+    // Multi-corner entity polygon (local coordinates inside entity rect). Empty => rectangle.
+    void setEntityPolygonPointsLocal(const QVector<QPointF> &entityPolygonPointsLocalValue);
+    QVector<QPointF> getEntityPolygonPointsLocal() const;
+    bool hasEntityPolygonPointsLocal() const;
+    void clearEntityPolygonPointsLocal();
 
 signals:
 //	void itemGeometryChanged();
@@ -105,6 +121,9 @@ private:
 */
 
 	bool isChangingNamePos;
+
+    bool isEntityEdgeSplitDragActiveValue;
+    int draggedEntityPolygonPointIndexValue;
 	
 /*
 	bool isFocused;
@@ -127,6 +146,8 @@ private:
 	QVector<QPolygonF> *gridCells;
 	QList<QColor> gridCellColors;
 	byte entityAuspiciousness;
+
+    QVector<QPointF> entityPolygonPointsLocalValue;
 
 	QMenu *contextMenu;
 	QAction *moveAction;

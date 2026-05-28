@@ -67,6 +67,8 @@ void EntityData::copyData(const EntityData &entity)
 	lines = entity.lines;
 	horizontalFlip = entity.horizontalFlip;
 	verticalFlip = entity.verticalFlip;
+
+    entityPolygonPointsLocalValue = entity.entityPolygonPointsLocalValue;
 }
 
 bool EntityData::setData(const unsigned short int &_sequenceNo, const unsigned short int &_entityType,
@@ -224,6 +226,25 @@ void EntityData::setVerticalFlip(const bool &flipped)
 }
 
 
+void EntityData::setEntityPolygonPointsLocal(const QVector<QPointF> &entityPolygonPointsLocalValue)
+{
+    this->entityPolygonPointsLocalValue = entityPolygonPointsLocalValue;
+}
+
+QVector<QPointF> EntityData::getEntityPolygonPointsLocal() const
+{
+    return entityPolygonPointsLocalValue;
+}
+
+bool EntityData::hasEntityPolygonPointsLocal() const
+{
+    return !entityPolygonPointsLocalValue.isEmpty();
+}
+
+void EntityData::clearEntityPolygonPointsLocal()
+{
+    entityPolygonPointsLocalValue.clear();
+}
 
 /*
 int EntityData::getNoOfObjects() const
