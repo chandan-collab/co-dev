@@ -426,7 +426,6 @@ void EntityItem::updateEntityEdgeSplitDrag(const QPointF &sceneMousePosValue)
         setRect(QRectF(0.0, 0.0, newRectWidthValue, newRectHeightValue));
     }
 
-    emit itemGeometryChanged(); //whenever polygon is updated. That will ensure WorksheetScene::itemChanged() runs and stores polygon into layoutData->floors.
     update();
 }
 
@@ -1031,10 +1030,8 @@ void EntityItem::mouseReleaseEvent(QGraphicsSceneMouseEvent * event)
 	resizeDirection = 0;
 
     // Finish polygon vertex drag (adjust after split).
-    if (isEntityEdgeSplitDragActiveValue){
+    if (isEntityEdgeSplitDragActiveValue)
         endEntityEdgeSplitDrag();
-    }
-    emit itemGeometryChanged(); //whenever polygon is updated. That will ensure WorksheetScene::itemChanged() runs and stores polygon into layoutData->floors
 
 	if(isChangingNamePos == true)
 	{
